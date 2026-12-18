@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Context War — eligibility decisions with minimal evidence</title>
+<meta name="description" content="An agent for a campus placement office: reads 30 records, decides eligible / ineligible / insufficient info, and cites the smallest evidence set that proves it.">
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1d2639; --line:#2a3550;
+    --text:#e8ecf6; --muted:#9aa7c4; --accent:#f5b83d; --accent2:#4cc2ff;
+    --ok:#2fbf71; --bad:#f0564f; --warn:#f5b83d; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1100px 500px at 80% -10%,#233257 0%,var(--bg) 55%);
+       color:var(--text);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:28px 20px 64px}
+  header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin:18px 0 8px}
+  h1{font-size:42px;line-height:1.05;margin:0;letter-spacing:-.5px}
+  h1 .war{color:var(--accent)}
+  .tag{color:var(--muted);max-width:620px;margin:10px 0 0;font-size:17px}
+  .badge{display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;
+         color:var(--muted);font-size:13px;background:rgba(255,255,255,.03)}
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;margin-top:22px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}h1{font-size:34px}}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+        border-radius:var(--radius);padding:20px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+  .card h2{margin:0 0 6px;font-size:19px}
+  .card p.sub{margin:0 0 14px;color:var(--muted);font-size:14px}
+  .presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  button{cursor:pointer;border:1px solid var(--line);background:#121a2c;color:var(--text);
+         padding:8px 14px;border-radius:999px;font-size:14px;transition:.15s}
+  button:hover{border-color:var(--accent2);color:#fff}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1a1405;font-weight:700;
+                 padding:11px 22px;font-size:15px}
+  button.primary:hover{filter:brightness(1.07)}
+  textarea{width:100%;min-height:300px;background:#0b101c;color:#cfe3ff;border:1px solid var(--line);
+           border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+  .row{display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wrap}
+  .hint{color:var(--muted);font-size:13px}
+  .decision{font-size:30px;font-weight:800;letter-spacing:.2px;margin:4px 0 2px}
+  .decision.eligible{color:var(--ok)} .decision.ineligible{color:var(--bad)}
+  .decision.insufficient_info{color:var(--warn)}
+  .evidence{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+  .chip{background:rgba(245,184,61,.14);border:1px solid var(--accent);color:var(--accent);
+        font-weight:700;padding:5px 13px;border-radius:999px;font-size:14px}
+  .explain{color:var(--muted);margin:6px 0 0}
+  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+  .st-satisfied{color:var(--ok)} .st-violated{color:var(--bad)}
+  .st-missing,.st-conflicting{color:var(--warn)}
+  .docs{margin-top:18px;display:grid;gap:8px}
+  .doc{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:rgba(255,255,255,.02);
+       font-size:14px;color:var(--muted)}
+  .doc b{color:var(--text);margin-right:8px}
+  .doc.ev{border-color:var(--accent);background:rgba(245,184,61,.08);color:var(--text)}
+  .doc.ev b{color:var(--accent)}
+  pre{background:#0b101c;border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto;
+      font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#cfe3ff}
+  .rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:18px}
+  .rule{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .rule h3{margin:0 0 6px;font-size:15px;color:var(--accent2)}
+  .rule p{margin:0;color:var(--muted);font-size:14px}
+  footer{margin-top:34px;color:var(--muted);font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+  a{color:var(--accent2)}
+  .empty{color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:22px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <span class="badge">Klymb Vibe Code Hackathon · Problem 1</span>
+      <h1>Context <span class="war">War</span></h1>
+      <p class="tag">Which five records, or fewer, prove whether a student qualifies?
+        This agent reads the whole packet, applies the final policy consistently,
+        and cites only the smallest evidence set that proves its decision.</p>
+    </div>
+    <span class="badge" id="health">API: checking…</span>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Try a case</h2>
+      <p class="sub">Pick a scenario or edit the JSON. The request goes to the live
+        <code>POST /api/context-war</code> endpoint — the same one judges call.</p>
+      <div class="presets" id="presets"></div>
+      <textarea id="input" spellcheck="false" aria-label="Case JSON"></textarea>
+      <div class="row">
+        <button class="primary" id="run">Decide →</button>
+        <span class="hint" id="status"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Decision</h2>
+      <p class="sub">Decision is worth 40 points; evidence up to 60 —
+        extra records only dilute the score, so the set is minimal.</p>
+      <div id="result"><div class="empty">Run a case to see the decision, the cited evidence,
+        and every criterion checked.</div></div>
+    </section>
+  </div>
+
+  <div class="rules">
+    <div class="rule"><h3>Final beats draft</h3>
+      <p>A final policy supersedes its draft, and an official correction supersedes
+         the record it corrects. Outdated policies and other companies' rules are ignored.</p></div>
+    <div class="rule"><h3>Claims are not proof</h3>
+      <p>A student's own claim — or a persuasive chat message — never proves a criterion.
+         Only official records count; a claim-only criterion is flagged, not guessed.</p></div>
+    <div class="rule"><h3>One disqualifier is enough</h3>
+      <p>A single proven violation rules the student out, and the evidence cites just
+         that policy line and that record. Missing or conflicting records return
+         <em>insufficient_info</em>.</p></div>
+    <div class="rule"><h3>Deterministic on purpose</h3>
+      <p>No LLM call in the loop: a symbolic engine applies the same rule to paired cases
+         where one changed fact flips the outcome, and solves evidence minimality as set cover.
+         50 self-tests cover flips, supersession, claims and conflicts.</p></div>
+  </div>
+
+  <section class="card" style="margin-top:18px">
+    <h2>API</h2>
+    <p class="sub">Input: a case ID, a question, and the documents. Output: decision + 1–5 evidence IDs.</p>
+    <pre>curl -X POST https://gemmaworks.web.id/api/context-war \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "case_id": "demo-1",
+    "question": "Is Asha eligible for Nexa?",
+    "documents": [
+      {"id": "D1", "text": "Company Nexa policy: CGPA at least 7.0 and zero active backlogs required."},
+      {"id": "D3", "text": "Official transcript: Asha CGPA 7.2."},
+      {"id": "D5", "text": "Placement office record: Asha has no active backlogs."}
+    ]
+  }'
+
+→ {"case_id":"demo-1","decision":"eligible","evidence":["D1","D3","D5"], …}</pre>
+  </section>
+
+  <footer>
+    <span>Built during the Klymb Vibe Code Hackathon (18–20 Dec 2026) by GEMMA WORKS.</span>
+    <span>Source + PROMPTS.md in the public GitHub repo linked from the entry.</span>
+  </footer>
+</div>
+
+<script src="engine.js"></script>
+<script>
+const D=(id,text)=>({id,text});
+const PRESETS={
+ 'Official demo':{case_id:'demo',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Company Nexa policy: CGPA at least 7.0 and zero active backlogs required.'),
+   D('D2','Cafeteria menu for Friday.'),
+   D('D3','Official transcript: Asha CGPA 7.2.'),
+   D('D4','Library notice: books due Monday.'),
+   D('D5','Placement office record: Asha has no active backlogs.')]},
+ 'One fact flips it':{case_id:'flip',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Company Nexa policy: CGPA at least 7.0 and zero active backlogs required.'),
+   D('D3','Official transcript: Asha CGPA 6.8.'),
+   D('D5','Placement office record: Asha has no active backlogs.')]},
+ 'Draft vs final policy':{case_id:'draft-final',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Draft policy for Nexa: CGPA at least 6.5.'),
+   D('D2','Final policy for Nexa: CGPA at least 7.5 and zero active backlogs.'),
+   D('D3','Official transcript: Asha CGPA 7.2.'),
+   D('D5','Placement office record: Asha has no active backlogs.')]},
+ 'Correction supersedes':{case_id:'correction',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Company Nexa policy: CGPA at least 7.0 and zero active backlogs required.'),
+   D('D3','Official transcript: Asha CGPA 6.8.'),
+   D('D4','Correction: this supersedes D3. Asha CGPA is 7.4.'),
+   D('D5','Placement office record: Asha has no active backlogs.')]},
+ 'Claim is not proof':{case_id:'claim',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Company Nexa policy: CGPA at least 7.0 and zero active backlogs required.'),
+   D('D3','Asha claims her CGPA is 8.5 and says she has no backlogs.')]},
+ 'Conflicting records':{case_id:'conflict',question:'Is Asha eligible for Nexa?',documents:[
+   D('D1','Company Nexa policy: CGPA at least 7.0 and zero active backlogs required.'),
+   D('D3','Official transcript: Asha CGPA 7.4.'),
+   D('D4','Registrar record: Asha CGPA 6.9.'),
+   D('D5','Placement office record: Asha has no active backlogs.')]},
+};
+const input=document.getElementById('input'), result=document.getElementById('result'),
+      status=document.getElementById('status');
+function load(name){input.value=JSON.stringify(PRESETS[name],null,2);run();}
+const presetsEl=document.getElementById('presets');
+Object.keys(PRESETS).forEach(name=>{
+  const b=document.createElement('button');b.textContent=name;
+  b.onclick=()=>load(name);presetsEl.appendChild(b);
+});
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function render(r,docs,via){
+  const ev=new Set(r.evidence||[]);
+  let html='<div class="decision '+esc(r.decision)+'">'+esc(r.decision.replace('_',' '))+'</div>';
+  html+='<div class="evidence">'+(r.evidence||[]).map(id=>'<span class="chip">'+esc(id)+'</span>').join('')+'</div>';
+  html+='<p class="explain">'+esc(r.explanation||'')+'</p>';
+  if(r.criteria&&r.criteria.length){
+    html+='<table><tr><th>Criterion</th><th>Status</th><th>Value</th><th>Proof</th></tr>'+
+      r.criteria.map(c=>'<tr><td>'+esc(c.criterion)+'</td><td class="st-'+esc(c.status)+'">'+
+        esc(c.status)+'</td><td>'+esc(c.value==null?'—':c.value)+'</td><td>'+
+        esc([c.policy_doc,c.evidence_doc].filter(Boolean).join(' + ')||'—')+'</td></tr>').join('')+'</table>';
+  }
+  if(docs&&docs.length){
+    html+='<div class="docs">'+docs.map(d=>'<div class="doc'+(ev.has(d.id)?' ev':'')+'"><b>'+
+      esc(d.id)+'</b>'+esc(d.text)+'</div>').join('')+'</div>';
+  }
+  result.innerHTML=html;
+  status.textContent=via;
+}
+async function run(){
+  let body;
+  try{body=JSON.parse(input.value);}
+  catch(e){status.textContent='Invalid JSON: '+e.message;return;}
+  status.textContent='Deciding…';
+  try{
+    const res=await fetch('api/context-war',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    render(await res.json(),body.documents,'Answered by the live API.');
+  }catch(e){
+    // Same engine, in-browser fallback (identical code path).
+    render(window.ContextWar.decide(body),body.documents,'API unreachable — answered by the in-browser copy of the same engine.');
+  }
+}
+document.getElementById('run').onclick=run;
+fetch('health').then(r=>r.json()).then(j=>{
+  document.getElementById('health').textContent=j.ok?'API: live':'API: down';
+}).catch(()=>{document.getElementById('health').textContent='API: in-browser fallback';});
+load('Official demo');
+</script>
+</body>
+</html>
